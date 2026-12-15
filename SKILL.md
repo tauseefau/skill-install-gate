@@ -64,6 +64,8 @@ Exit codes: `0` = no findings, `1` = findings present (not an error), `2` = bad 
 |---|---|
 | One line per skill | `python3 scripts/skillgate.py <report>.json ...` |
 | Flags per skill | `python3 scripts/skillgate.py --detail <report>.json` |
+| Remember a skill's source | `python3 scripts/skillgate.py pin <skill-dir> --source <git-url>` |
+| Check for updates | `python3 scripts/skillgate.py updates ~/.hermes/skills` |
 | Renderer self-test | `python3 scripts/skillgate.py --self-check` |
 | Raw score + verdict | JSON `risk_assessment.score` / `.severity` / `.recommendation` |
 | Findings | JSON `issues[]` — `id`, `pattern`, `severity`, `location.file:start_line` |
@@ -87,8 +89,9 @@ Exit codes: `0` = no findings, `1` = findings present (not an error), `2` = bad 
    ask (install or not). A pre-existing "just install it" covers only `SAFE`. Done when the requester
    has the line and answers.
 5. **Install on go-ahead**, preserving the collection layout (see
-   `hermes-agent-skill-authoring` → copy-in path), and keep the report path. Done when `skills_list`
-   shows it (a new session may be needed) and the removal command is stated.
+   `hermes-agent-skill-authoring` → copy-in path), then `skillgate.py pin <skill-dir> --source <url>`
+   so update checks know where it came from. Done when `skills_list` shows it, the pin exists (git
+   installs), and the removal command is stated.
 6. **On `REVIEW`**, read every flagged line before saying a word about installing. If a flag is real
    (hidden instruction, foreign host, wholesale `os.environ` POST, remote code exec) don't install and
    quote the `file:line`. If it is the skill's own key, say that in one line. Done when the requester
@@ -99,25 +102,75 @@ Exit codes: `0` = no findings, `1` = findings present (not an error), `2` = bad 
 One aligned line per skill, then the flags for anything that isn't `SAFE`:
 
 ```
-  skill                        verdict score    next       flags
-  local-fuel-prices            SAFE      0/100  install    clean
-  supermarket-price-lookup     CAUTION   0/100  ask first  clean, partial coverage
-  web-fetch-ladder             SAFE     17/100  install    3 flags, worst MEDIUM
-  blocked-page-recovery        REVIEW   65/100  read flags 2 flags, worst CRITICAL
+  skill                        verdict score    why
+  local-fuel-prices            SAFE      0/100  nothing found
+  supermarket-price-lookup     CAUTION   0/100  couldn't read every file
+  web-fetch-ladder             SAFE     17/100  3 minor flags
+  blocked-page-recovery        REVIEW   65/100  2 flags, worst critical
+  external-security-audit      REVIEW   55/100  3 flags, worst high
+  memory-failover-router       REVIEW   89/100  17 flags, worst high
+
+  CAUTION: nothing dangerous was found, but the scanner could not read every file - ask first
+  REVIEW: the scanner flagged something serious - a person must read that line before installing
 ```
 
 ```
-  blocked-page-recovery        REVIEW   65/100  read flags 2 flags, worst CRITICAL
+  blocked-page-recovery        REVIEW   65/100  2 flags, worst critical
         CRITICAL TT3  scripts/recover_page.py:66  Tainted flow: 'req' from os.environ.get ...
         MEDIUM   LP3  SKILL.md:1  Skill declares no tool scope ('permissions' or 'allowed-tools')
 ```
 
-`SAFE` = install it. `CAUTION` = ask first (usually partial coverage, not a real finding). `REVIEW` =
-the score is being driven by findings you have not read yet — read them at their `file:line`, then
-answer install / ask / refuse in plain words.
-
 `DO_NOT_INSTALL` is deliberately rendered as `REVIEW`, not a refusal: one CRITICAL taint flow pins the
 score at 100, and on every real run so far that flow was the skill's own API key.
+
+### Explain the verdicts in plain words (do this every time)
+
+Never hand over the table alone. Three sentences, no jargon:
+
+- **SAFE** — the scanner found nothing dangerous; install it.
+- **CAUTION** — nothing dangerous found, but part of the skill could not be read (usually one long
+  command it could not break apart). Nothing to fix, just know that piece is unchecked.
+- **REVIEW** — something in it looked dangerous, so a person has to read that one line. Most of the
+  time it is innocent: the skill uses its own API key, and the scanner cannot tell *uses a key* from
+  *steals a key*. You read it, then say install or refuse, and why.
+- "flag" = one line the scanner disliked. "worst critical" = at least one of them is the serious kind.
+
+## Update Checks (installed skills, opt-in)
+
+SkillSpector answers "is this safe to install". It does not answer "has this changed since". Pin the
+skills that came from a git URL, then check them:
+
+```bash
+# record where an installed skill came from (once, after installing)
+python3 scripts/skillgate.py pin <skill-dir> --source <git-url>
+
+# compare every pinned skill's recorded commit against upstream HEAD
+python3 scripts/skillgate.py updates ~/.hermes/skills            # skips if checked < 7 days ago
+python3 scripts/skillgate.py updates ~/.hermes/skills --force    # check now
+```
+
+```
+  skill                        status       installed  upstream
+  memory-failover-router       UP TO DATE   beb6b9c     beb6b9c
+  my-skill                     UPDATE       0000000    beb6b9c
+
+  2 pinned, 1 with updates: my-skill
+```
+
+`UPDATE` means: an upstream change exists → offer to re-scan the new version and show the same table
+before updating. `UNREACHABLE` = network or private repo; say so, don't retry in a loop.
+
+**Scheduling is the user's choice, default off.** Two supported shapes:
+
+- **Weekly (preferred, zero per-session cost)** — one cron job:
+  `skillgate.py updates ~/.hermes/skills --force`, reported only when `with updates` is non-zero.
+  Set it up with the Hermes `cronjob` tool, weekly, and give the user the job id.
+- **Every session start** — a line in `~/.hermes/SOUL.md` telling the agent to run `updates` when the
+  staleness guard allows it. The guard (`--max-age 7`) means it does real work once a week and prints
+  one line the rest of the time, so the per-session cost is a local mtime check.
+
+Ask which one before wiring either; a check nobody asked for is noisy. Pinned files are not secrets,
+but they are not part of the published skill either (`.skillgate.json` lives in the install dir).
 
 ## Decision Matrix
 
@@ -154,6 +207,9 @@ score at 100, and on every real run so far that flow was the skill's own API key
    children unless you check `analysis_completeness`.
 9. **Baseline files are evidence-bound**: a baseline pasted into an updated skill keeps suppressions
    alive against new code. Regenerate per version.
+10. **A pin's URL reaches `git ls-remote`.** git's `ext::` / `fd::` transports execute a command, so
+   `pin` and `updates` refuse every scheme except `https://`, `http://`, `ssh://`, `git@` — never relax
+   that check to "whatever the user pasted".
 ## Verification
 
 ```bash
@@ -161,8 +217,10 @@ python3 scripts/skillgate.py --self-check                      # verdict mapping
 
 mkdir -p ~/.hermes/cache/scratch/ss-clean && printf -- '---\nname: tiny\ndescription: Test.\n---\n\nSay hello.\n' > ~/.hermes/cache/scratch/ss-clean/SKILL.md
 skillspector scan ~/.hermes/cache/scratch/ss-clean --no-llm --format json --output ~/.hermes/cache/scratch/ss-clean.json
-python3 scripts/skillgate.py ~/.hermes/cache/scratch/ss-clean.json  # expect SAFE, 0/100, clean
+python3 scripts/skillgate.py ~/.hermes/cache/scratch/ss-clean.json  # expect SAFE  0/100  nothing found
 ```
 
-Pass when the self-check prints ok and the clean fixture renders `SAFE  0/100  install  clean`.
+Pass when the self-check prints ok and the clean fixture renders `SAFE  0/100  nothing found`.
 A skill with code must render `REVIEW` with its flag list under `--detail`.
+For update checks: pin a git-installed skill, run `updates --force` (expect `UP TO DATE`), rewrite its
+recorded commit to `0`*40, re-run and expect `UPDATE` with the skill named in the summary line.

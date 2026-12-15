@@ -59,19 +59,61 @@ python3 scripts/skillgate.py --detail <report>.json
 Real output over six installed skills:
 
 ```
-  skill                        verdict score    next       flags
-  local-fuel-prices            SAFE      0/100  install    clean
-  supermarket-price-lookup     CAUTION   0/100  ask first  clean, partial coverage
-  web-fetch-ladder             SAFE     17/100  install    3 flags, worst MEDIUM
-  blocked-page-recovery        REVIEW   65/100  read flags 2 flags, worst CRITICAL
-  external-security-audit      REVIEW   55/100  read flags 3 flags, worst HIGH
-  memory-failover-router       REVIEW   89/100  read flags 17 flags, worst HIGH
+  skill                        verdict score    why
+  local-fuel-prices            SAFE      0/100  nothing found
+  supermarket-price-lookup     CAUTION   0/100  couldn't read every file
+  web-fetch-ladder             SAFE     17/100  3 minor flags
+  blocked-page-recovery        REVIEW   65/100  2 flags, worst critical
+  external-security-audit      REVIEW   55/100  3 flags, worst high
+  memory-failover-router       REVIEW   89/100  17 flags, worst high
+
+  CAUTION: nothing dangerous was found, but the scanner could not read every file - ask first
+  REVIEW: the scanner flagged something serious - a person must read that line before installing
 ```
 
 ```
         CRITICAL TT3  scripts/recover_page.py:66  Tainted flow: 'req' from os.environ.get ...
         MEDIUM   LP3  SKILL.md:1  Skill declares no tool scope ('permissions' or 'allowed-tools')
 ```
+
+In plain terms:
+
+- **SAFE** — the scanner found nothing dangerous. Install it.
+- **CAUTION** — nothing serious found, but the scanner is unsure or only partly read the skill (usually
+  one long command it couldn't break apart). Nothing to fix; that piece is just unchecked.
+- **REVIEW** — something looked dangerous, so a person reads that one line before installing. Most of
+  the time it's innocent: the skill uses its own API key, and the scanner can't tell *uses a key* from
+  *steals a key*.
+- A "flag" is one line the scanner disliked. "worst critical" means at least one is the serious kind.
+
+## Update checks (opt-in)
+
+SkillSpector answers "is this safe to install"; it doesn't answer "has this changed since". Pin the
+skills that came from a git URL and compare their recorded commit against upstream:
+
+```bash
+python3 scripts/skillgate.py pin <skill-dir> --source <git-url>     # once, after installing
+python3 scripts/skillgate.py updates ~/.hermes/skills               # skips if checked < 7 days ago
+python3 scripts/skillgate.py updates ~/.hermes/skills --force       # check now
+```
+
+```
+  skill                        status       installed  upstream
+  memory-failover-router       UP TO DATE   beb6b9c     beb6b9c
+  my-skill                     UPDATE       0000000    beb6b9c
+
+  2 pinned, 1 with updates: my-skill
+```
+
+`UPDATE` → re-scan the new version and show the same table before updating. `UNREACHABLE` → network or
+private repo; say so and move on.
+
+Scheduling is opt-in, two shapes:
+
+- **Weekly** (recommended, zero per-session cost): a cron job running `updates --force`, reporting only
+  when something actually has an update.
+- **Every session start**: a line in `~/.hermes/SOUL.md` that runs `updates`; the `--max-age 7` guard
+  makes it a local mtime check on most days and real work once a week.
 
 ## The rule
 
