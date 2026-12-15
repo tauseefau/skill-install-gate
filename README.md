@@ -94,6 +94,35 @@ In plain terms:
   *steals a key*.
 - A "flag" is one line the scanner disliked. "worst critical" means at least one is the serious kind.
 
+## What goes in and out
+
+A verdict doesn't tell you what a skill does with your secrets. `flows` reads the skill's own files —
+no network, no execution — and answers the four questions in plain words:
+
+```
+  blocked-page-recovery - what goes in and out
+
+    keys / passwords  JINA_API_KEY
+    reads files       none outside its own folder
+    sends data to     archive.org, r.jina.ai, web.archive.org
+    works with        Jina Reader, Wayback Machine
+    runs              curl, python3
+    writes            ~/.hermes/cache/scratch/page.html
+    keys inside the files none
+
+    plain: it needs JINA_API_KEY; talks to archive.org, r.jina.ai, web.archive.org; saves 1 kind(s) of file locally.
+```
+
+1. **Keys and passwords** — which it asks for, or "needs none".
+2. **Where data goes** — hosts and the apps a person recognises, or "nothing leaves this machine".
+3. **What it does with the key** — which host receives it.
+4. **What it stores, and whether it carries a key of its own** — files written; `keys inside the files`
+   other than `none` means a committed secret, which is a hard stop.
+
+Limit, stated in the output: this is read from the text of the files, so it catches what a skill *says*
+it talks to. A program can build a hostname at runtime — that is what the scanner's taint findings are
+for. Use both, in that order: verdict, footprint, then your read of the flagged lines.
+
 ## Update checks (opt-in)
 
 SkillSpector answers "is this safe to install"; it doesn't answer "has this changed since". Pin the

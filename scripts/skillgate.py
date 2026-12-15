@@ -213,6 +213,134 @@ def updates_mode(root, force=False, max_age=7):
         fh.write(time.strftime("%Y-%m-%dT%H:%M:%S"))
 
 
+# ---------------------------------------------------------------- footprint
+
+APP_NAMES = {                      # host suffix -> the app a person would recognise
+    "github.com": "GitHub", "githubusercontent.com": "GitHub",
+    "googleapis.com": "Google APIs", "google.com": "Google",
+    "openai.com": "OpenAI", "anthropic.com": "Anthropic", "openrouter.ai": "OpenRouter",
+    "nvidia.com": "NVIDIA", "deepseek.com": "DeepSeek", "ollama": "local Ollama",
+    "telegram.org": "Telegram", "slack.com": "Slack", "discord.com": "Discord",
+    "notion.so": "Notion", "airtable.com": "Airtable", "stripe.com": "Stripe",
+    "jina.ai": "Jina Reader", "firecrawl.dev": "Firecrawl", "cloudflare.com": "Cloudflare",
+    "openstreetmap.org": "OpenStreetMap", "shopify.com": "Shopify",
+    "vapi.ai": "Vapi", "elevenlabs.io": "ElevenLabs", "n8n.io": "n8n",
+    "archive.org": "Wayback Machine", "archive.ph": "archive.today",
+    "pypi.org": "PyPI", "npmjs.com": "npm", "docker.io": "Docker Hub", "ghcr.io": "GitHub Packages",
+}
+CLI_NAMES = ("curl", "wget", "git", "docker", "gh", "gcloud", "aws", "az", "kubectl", "helm",
+             "ssh", "scp", "rsync", "jq", "ffmpeg", "playwright", "scrapling", "node", "python3",
+             "uv", "pip", "npm", "npx", "systemctl", "osascript", "powershell")
+ENV_RES = (r"environ\.get\(\s*[\"']([A-Z][A-Z0-9_]+)", r"environ\[\s*[\"']([A-Z][A-Z0-9_]+)",
+           r"getenv\(\s*[\"']([A-Z][A-Z0-9_]+)", r"process\.env\.([A-Z][A-Z0-9_]+)",
+           r"\$\{([A-Z][A-Z0-9_]{2,})\}")
+HOST_RE = r"https?://([A-Za-z0-9][A-Za-z0-9.-]+\.[A-Za-z]{2,})"
+CRED_FILE_RE = r"(~/\.(?:ssh|aws|netrc|config/gh)[/\w.-]*|\.env\b(?!\.example)|credentials\.json|id_rsa)"
+SECRET_RE = r"(sk-[A-Za-z0-9]{12,}|nvapi-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)"
+WRITE_RE = (r"(?:>>?|\btee\b|-o|--out)\s+[\"']?"
+            r"((?:[~/][\w./-]+)|(?:[\w.-]+/[\w./-]+)|(?:[\w.-]+\.\w{1,6}))")
+DEV_NULL = ("/dev/null", "/dev/stdout", "/dev/stderr")
+WRITE_EXTS = ("md", "txt", "json", "log", "html", "htm", "csv", "db", "sqlite", "pid", "yaml",
+              "yml", "py", "sh", "js", "xml", "pdf", "png", "zip")
+PLACEHOLDER_HOSTS = ("example.com", "example.org", "example.net", "test.com", "localhost")
+SECRETISH_RE = r"KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH"
+LOCAL_RE = r"(?:https?://)?(localhost|127\.0\.0\.1|0\.0\.0\.0)(?::(\d+))?"
+
+
+def text_files(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__", "node_modules")]
+        for f in filenames:
+            p = os.path.join(dirpath, f)
+            try:
+                if os.path.getsize(p) > 1_000_000:
+                    continue
+                with open(p, encoding="utf-8", errors="ignore") as fh:
+                    yield os.path.relpath(p, root), fh.read()
+            except OSError:
+                continue
+
+
+def app_for(host):
+    for suffix, app in APP_NAMES.items():
+        if host == suffix or host.endswith("." + suffix):
+            return app
+    return None
+
+
+def footprint(root):
+    """Read a skill's own files and describe what comes in and what goes out."""
+    import re
+    env, hosts, local, apps, clis, writes, creds, secrets = set(), set(), set(), set(), set(), set(), set(), []
+    for rel, text in text_files(root):
+        for pat in ENV_RES:
+            env.update(re.findall(pat, text))
+        for host in re.findall(HOST_RE, text):
+            host = host.lower()
+            if host in PLACEHOLDER_HOSTS or re.match(r"^(www\.)?(127\.0\.0\.1|0\.0\.0\.0)$", host):
+                continue
+            hosts.add(host)
+            app = app_for(host)
+            if app:
+                apps.add(app)
+        local.update(re.findall(LOCAL_RE, text))
+        for w in re.findall(WRITE_RE, text):
+            looks_like_path = (w.startswith("~") or "/" in w or w.rsplit(".", 1)[-1] in WRITE_EXTS)
+            if looks_like_path and not w.startswith(("http", "$$")) and w not in DEV_NULL:
+                writes.add(w)
+        creds.update(re.findall(CRED_FILE_RE, text))
+        for word in CLI_NAMES:
+            if re.search(r"(^|[\s`(\"'|;&])" + re.escape(word) + r"\b", text):
+                clis.add(word)
+        for m in re.finditer(SECRET_RE, text):
+            line = text[:m.start()].count("\n") + 1
+            secrets.append(f"{rel}:{line}")
+    secrets_env = sorted(e for e in env if re.search(SECRETISH_RE, e))
+    settings = sorted(e for e in env if e not in secrets_env)
+    return {"keys": secrets_env, "settings": settings, "hosts": sorted(hosts), "apps": sorted(apps),
+            "local": sorted({f"{h}:{p}" if p else h for h, p in local}),
+            "clis": sorted(clis), "writes": sorted(writes)[:6], "creds": sorted(creds),
+            "secrets": secrets[:5]}
+
+
+def flows_mode(root):
+    root = os.path.expanduser(root)
+    if not os.path.isdir(root):
+        sys.exit(f"not a directory: {root}")
+    fp = footprint(root)
+    say = lambda k, v: print(f"    {k:17} {v}")
+    print(f"\n  {os.path.basename(os.path.abspath(root))} - what goes in and out\n")
+    say("keys / passwords", ", ".join(fp["keys"]) if fp["keys"] else "none taken")
+    if fp["settings"]:
+        say("settings", ", ".join(fp["settings"][:8]))
+    say("reads files", ", ".join(fp["creds"]) if fp["creds"] else "none outside its own folder")
+    say("sends data to", ", ".join(fp["hosts"][:8]) if fp["hosts"] else "nothing - it stays local")
+    if fp["apps"]:
+        say("works with", ", ".join(fp["apps"]))
+    if fp["local"]:
+        say("talks to", ", ".join(fp["local"][:5]) + (" (this machine)" if len(fp["local"]) <= 5 else " ... (this machine)"))
+    say("runs", ", ".join(fp["clis"]) if fp["clis"] else "nothing outside itself")
+    say("writes", ", ".join(fp["writes"]) if fp["writes"] else "nothing it does not print")
+    say("keys inside the files", "none" if not fp["secrets"]
+        else "FOUND at " + ", ".join(fp["secrets"]) + " - a real key is committed in the skill")
+
+    bits = []
+    if fp["keys"]:
+        bits.append(f"needs {', '.join(fp['keys'][:3])}"
+                    + (f" (+{len(fp['keys']) - 3} more)" if len(fp["keys"]) > 3 else ""))
+    else:
+        bits.append("needs no keys or passwords")
+    bits.append(f"talks to {', '.join(fp['hosts'][:4])}" if fp["hosts"]
+                else "talks to nothing outside this machine")
+    if fp["writes"]:
+        bits.append(f"saves {len(fp['writes'])} kind(s) of file locally")
+    if fp["secrets"]:
+        bits.insert(0, "WARNING - a real-looking key is written inside the skill's own files")
+    print(f"\n    plain: it {'; '.join(bits)}.")
+    print("    limit: read from the files themselves - a program can build a hostname at runtime,")
+    print("           so pair this with the SkillSpector verdict, not instead of it.")
+
+
 # ---------------------------------------------------------------- self-check
 
 def self_check():
@@ -240,6 +368,24 @@ def self_check():
     assert "own API" in remedy("TT3")                 # known id gets real advice
     assert remedy("ZZ9").startswith("read that line")  # unknown id still says something
     assert VERDICT_ADVICE["REVIEW"].startswith("read the flagged")
+    # footprint: one tiny fake skill, written to a temp dir
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "SKILL.md"), "w") as fh:
+            fh.write("key = os.environ.get('MY_KEY')\n"
+                     "curl https://api.github.com/x\n"
+                     "echo hi > out.md\n")
+        fp = footprint(tmp)
+        assert fp["keys"] == ["MY_KEY"], fp["keys"]   # 'KEY' in the name means secret-ish
+        assert fp["settings"] == [], fp["settings"]
+        assert fp["hosts"] == ["api.github.com"], fp["hosts"]
+        assert fp["apps"] == ["GitHub"], fp["apps"]
+        assert "out.md" in fp["writes"], fp["writes"]
+        assert fp["secrets"] == [], fp["secrets"]
+        with open(os.path.join(tmp, "bad.py"), "w") as fh:
+            fh.write("KEY = 'sk-" + "a" * 20 + "'\n")
+        assert footprint(tmp)["secrets"] == ["bad.py:1"]
+    assert app_for("api.openai.com") == "OpenAI" and app_for("example.com") is None
     print("self-check ok")
 
 
@@ -256,6 +402,10 @@ def main(argv):
         root = argv[1] if len(argv) > 1 and not argv[1].startswith("-") else "~/.hermes/skills"
         age = int(argv[argv.index("--max-age") + 1]) if "--max-age" in argv else 7
         return updates_mode(os.path.expanduser(root), "--force" in argv, age)
+    if argv[0] == "flows":
+        if len(argv) < 2:
+            sys.exit("usage: skillgate.py flows <skill-dir>")
+        return flows_mode(argv[1])
     return report_mode(argv)
 
 

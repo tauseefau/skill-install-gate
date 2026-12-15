@@ -1,7 +1,7 @@
 ---
 name: skill-install-gate
 description: Vet third-party skills with SkillSpector before install.
-version: 1.1.0
+version: 1.2.0
 author: Tauseef (tauseefau), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -64,6 +64,7 @@ Exit codes: `0` = no findings, `1` = findings present (not an error), `2` = bad 
 |---|---|
 | One line per skill | `python3 scripts/skillgate.py <report>.json ...` |
 | Flags per skill | `python3 scripts/skillgate.py --detail <report>.json` |
+| What it touches (keys, hosts, apps, files) | `python3 scripts/skillgate.py flows <skill-dir>` |
 | Remember a skill's source | `python3 scripts/skillgate.py pin <skill-dir> --source <git-url>` |
 | Check for updates | `python3 scripts/skillgate.py updates ~/.hermes/skills` |
 | Renderer self-test | `python3 scripts/skillgate.py --self-check` |
@@ -78,16 +79,16 @@ Exit codes: `0` = no findings, `1` = findings present (not an error), `2` = bad 
 1. **Acquire without executing.** Clone/unzip into `~/.hermes/cache/scratch/`, never into
    `~/.hermes/skills/`. Read no scripts yet, run none of the skill's own code, install none of its
    deps. Done when the files are on disk and nothing from the skill has run.
-2. **Scan, then render.** `--no-llm --format json` into
-   `~/.hermes/cache/scratch/`, then `python3 scripts/skillgate.py <report>`. Done when you have the
-   table line and, for anything but `SAFE`, the `--detail` flag list.
+2. **Scan, render, and read its footprint.** `--no-llm --format json` into
+   `~/.hermes/cache/scratch/`, then `python3 scripts/skillgate.py <report>`, then
+   `python3 scripts/skillgate.py flows <skill-dir>`. Done when you have the table line, the `--detail`
+   flag list for anything but `SAFE`, and the footprint (keys, hosts, apps, files).
 3. **Read every CRITICAL/HIGH finding at its `file:line`** with `read_file`. Decide real vs benign in
    one line each. The scorer does not see intent; you do. Done when every CRITICAL/HIGH issue has a
    verdict of yours, not the scanner's.
-4. **Send the table line and stop.** One line per candidate skill, the flagged lines for
-   anything above `SAFE`, then two lines of plain English: what it reaches on this machine and the
-   ask (install or not). A pre-existing "just install it" covers only `SAFE`. Done when the requester
-   has the line and answers.
+4. **Send the table line, the footprint, and stop.** One line per candidate skill, the flagged lines
+   for anything above `SAFE`, then the four footprint answers in plain words (below). A pre-existing
+   "just install it" covers only `SAFE`. Done when the requester has the line and answers.
 5. **Install on go-ahead**, preserving the collection layout (see
    `hermes-agent-skill-authoring` → copy-in path), then `skillgate.py pin <skill-dir> --source <url>`
    so update checks know where it came from. Done when `skills_list` shows it, the pin exists (git
@@ -96,6 +97,40 @@ Exit codes: `0` = no findings, `1` = findings present (not an error), `2` = bad 
    (hidden instruction, foreign host, wholesale `os.environ` POST, remote code exec) don't install and
    quote the `file:line`. If it is the skill's own key, say that in one line. Done when the requester
    has your read, not the scanner's.
+
+## What goes in and out (answer these four, every install)
+
+A verdict alone does not tell a person what the thing does with their secrets. `flows` reads the
+skill's own files (no network, no execution) and prints:
+
+```
+  blocked-page-recovery - what goes in and out
+
+    keys / passwords  JINA_API_KEY
+    reads files       none outside its own folder
+    sends data to     archive.org, r.jina.ai, web.archive.org
+    works with        Jina Reader, Wayback Machine
+    runs              curl, python3
+    writes            ~/.hermes/cache/scratch/page.html
+    keys inside the files none
+
+    plain: it needs JINA_API_KEY; talks to archive.org, r.jina.ai, web.archive.org; saves 1 kind(s) of file locally.
+    limit: read from the files themselves - a program can build a hostname at runtime,
+           so pair this with the SkillSpector verdict, not instead of it.
+```
+
+Relay it as four plain answers, in this order — never just the block:
+
+1. **Keys and passwords** — which ones it asks for, or "needs none".
+2. **Where data goes** — the hosts/services, or "nothing leaves this machine". Name the apps a person
+   knows (GitHub, OpenAI, Notion), not only domain names.
+3. **What it does with the key** — to which host; if the scanner could not tell, say what you read.
+4. **Does it store anything, and does it carry a key of its own** — files it writes; and if `keys
+   inside the files` is not `none`, that is a committed secret, report it loudly and do not install.
+
+Then the limit, in one line: this is read from the text of the files, so it catches what a skill
+*says* it talks to. A program can build a hostname at runtime — that is what the scanner's taint and
+network findings are for. Use both.
 
 ## Output (what the requester sees)
 
@@ -223,7 +258,8 @@ but they are not part of the published skill either (`.skillgate.json` lives in 
 ## Verification
 
 ```bash
-python3 scripts/skillgate.py --self-check                      # verdict mapping pinned, expect "self-check ok"
+python3 scripts/skillgate.py --self-check                      # verdict + footprint mapping, expect "self-check ok"
+python3 scripts/skillgate.py flows <skill-dir>                 # keys, hosts, apps, writes, plain summary
 
 mkdir -p ~/.hermes/cache/scratch/ss-clean && printf -- '---\nname: tiny\ndescription: Test.\n---\n\nSay hello.\n' > ~/.hermes/cache/scratch/ss-clean/SKILL.md
 skillspector scan ~/.hermes/cache/scratch/ss-clean --no-llm --format json --output ~/.hermes/cache/scratch/ss-clean.json
