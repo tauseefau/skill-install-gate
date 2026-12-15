@@ -1,0 +1,96 @@
+# skill-install-gate
+
+A gate in front of `~/.hermes/skills/`: no third-party skill gets installed until NVIDIA's
+[SkillSpector](https://github.com/NVIDIA/SkillSpector) has scanned it, the flagged lines have been
+read by a human-or-agent that understands intent, and the requester has seen a one-line verdict.
+
+SkillSpector does the scanning. This repo adds the two things it doesn't: a readable verdict, and a
+rule that fires before the install rather than after.
+
+## Why
+
+Agent skills are instructions the agent obeys, plus code it may run. SkillSpector reports 26% of
+skills contain vulnerabilities and 5% show likely malicious intent. Its own output is a wall of
+findings — one CRITICAL taint flow pins the score at 100/`DO_NOT_INSTALL` even when that flow is the
+skill calling its own API with its own key. A number nobody reads is not a gate.
+
+`skillgate.py` turns a SkillSpector JSON report into one line per skill and a short flag list, with
+mapping that keeps a human decision in the loop:
+
+| Renderer verdict | From SkillSpector | Means |
+|---|---|---|
+| `SAFE` | `SAFE` + complete coverage | install it |
+| `CAUTION` | `CAUTION`, or `SAFE` with partial coverage | ask first, usually a file that didn't parse |
+| `REVIEW` | `DO_NOT_INSTALL` | read the flagged lines yourself, then decide |
+
+`DO_NOT_INSTALL` becomes `REVIEW` on purpose: it is one finding, not a verdict, and on every real run
+so far that finding was a false positive.
+
+## Install
+
+```bash
+git clone https://github.com/tauseefau/skill-install-gate ~/.hermes/skills/software-development/skill-install-gate
+python3 ~/.hermes/skills/software-development/skill-install-gate/scripts/skillgate.py --self-check
+```
+
+Requires [SkillSpector](https://github.com/NVIDIA/SkillSpector) on PATH (Python 3.12 or 3.13 — its
+`yara-python` dependency has no wheels for 3.14+):
+
+```bash
+uv tool install --python 3.13 git+https://github.com/NVIDIA/skillspector.git
+skillspector --version    # v2.13.9 or newer
+```
+
+The renderer itself is stdlib-only Python 3 and reads report files; it never scans, fetches or executes.
+
+## Use
+
+```bash
+# 1. scan to a report (static tier, no API cost)
+skillspector scan <path-or-url> --no-llm --format json --output ~/.hermes/cache/scratch/ss-<name>.json
+
+# 2. one line per skill
+python3 scripts/skillgate.py ~/.hermes/cache/scratch/ss-*.json
+
+# 3. flags for anything that isn't SAFE
+python3 scripts/skillgate.py --detail <report>.json
+```
+
+Real output over six installed skills:
+
+```
+  skill                        verdict score    next       flags
+  local-fuel-prices            SAFE      0/100  install    clean
+  supermarket-price-lookup     CAUTION   0/100  ask first  clean, partial coverage
+  web-fetch-ladder             SAFE     17/100  install    3 flags, worst MEDIUM
+  blocked-page-recovery        REVIEW   65/100  read flags 2 flags, worst CRITICAL
+  external-security-audit      REVIEW   55/100  read flags 3 flags, worst HIGH
+  memory-failover-router       REVIEW   89/100  read flags 17 flags, worst HIGH
+```
+
+```
+        CRITICAL TT3  scripts/recover_page.py:66  Tainted flow: 'req' from os.environ.get ...
+        MEDIUM   LP3  SKILL.md:1  Skill declares no tool scope ('permissions' or 'allowed-tools')
+```
+
+## The rule
+
+`SKILL.md` is the agent-facing half: scan before install, read every CRITICAL/HIGH finding at its
+`file:line`, send the table line, wait for the answer. It lives in `~/.hermes/SOUL.md` as a standing
+rule too, so it fires even when the skill index isn't consulted.
+
+## What it does not do
+
+- No LLM tier by default (`--no-llm`), so prose-vs-code mismatch is missed unless you set
+  `SKILLSPECTOR_PROVIDER` (e.g. `claude_cli`, which reuses a local Claude login for free).
+- Does not scan a plugin's MCP servers, hooks, commands or subagents — only the `skills/` tree.
+- Does not decide for you on `REVIEW`. That is the point.
+
+## Credits
+
+Scanning: [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector) (Apache-2.0). This repo is
+MIT and is not affiliated with NVIDIA.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
