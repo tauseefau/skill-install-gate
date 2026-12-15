@@ -4,6 +4,8 @@ A gate in front of `~/.hermes/skills/`: no third-party skill gets installed unti
 [SkillSpector](https://github.com/NVIDIA/SkillSpector) has scanned it, the flagged lines have been
 read by a human-or-agent that understands intent, and the requester has seen a one-line verdict.
 
+**Docs site: https://tauseefau.github.io/skill-install-gate/**
+
 SkillSpector does the scanning. This repo adds the two things it doesn't: a readable verdict, and a
 rule that fires before the install rather than after.
 

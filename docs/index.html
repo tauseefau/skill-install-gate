@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>skill-install-gate — vet a skill before you install it</title>
+<meta name="description" content="A gate in front of your agent's skills folder: NVIDIA SkillSpector scans, a readable verdict, a footprint of what each skill reads and sends, and update checks.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔒</text></svg>">
+<style>
+  :root{
+    --bg:#0a0c11; --panel:#10141c; --line:#1e2531; --ink:#e7ecf3; --dim:#8c98a9;
+    --ok:#48d597; --warn:#e8b64c; --bad:#f2707c; --accent:#7cc4ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.65 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:0 24px}
+  header{padding:72px 0 40px;border-bottom:1px solid var(--line)}
+  h1{font-size:34px;line-height:1.15;margin:0 0 14px;letter-spacing:-.02em}
+  h1 code{color:var(--accent);font-size:.92em}
+  .lede{font-size:19px;color:var(--dim);margin:0;max-width:62ch}
+  .badges{margin-top:22px;display:flex;gap:10px;flex-wrap:wrap;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+  .badges span{border:1px solid var(--line);border-radius:999px;padding:5px 12px;color:var(--dim)}
+  h2{font-size:22px;margin:56px 0 6px;letter-spacing:-.01em}
+  h2 .n{color:var(--dim);font:13px ui-monospace,monospace;display:block;margin-bottom:8px}
+  h3{font-size:16px;margin:28px 0 6px;color:var(--accent);font-weight:600}
+  p{margin:12px 0}
+  a{color:var(--accent);text-decoration:none;border-bottom:1px solid #24344a}
+  a:hover{border-color:var(--accent)}
+  pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;
+    overflow-x:auto;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfd8e5}
+  pre .c{color:#5f6d80}
+  pre .g{color:var(--ok)} pre .y{color:var(--warn)} pre .r{color:var(--bad)} pre .b{color:var(--accent)}
+  code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:#151b26;
+    border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:15px}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+  .v{font:13px ui-monospace,monospace;font-weight:600}
+  .v.ok{color:var(--ok)} .v.warn{color:var(--warn)} .v.bad{color:var(--bad)}
+  ul{padding-left:22px} li{margin:7px 0}
+  .cards{display:grid;gap:14px;grid-template-columns:1fr 1fr;margin:18px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+  .card b{display:block;color:var(--accent);font:13px ui-monospace,monospace;margin-bottom:6px}
+  .card p{margin:0;font-size:14.5px;color:var(--dim)}
+  .note{border-left:2px solid var(--warn);background:#141016;padding:12px 16px;border-radius:0 8px 8px 0;margin:18px 0}
+  footer{margin-top:64px;padding:28px 0 64px;border-top:1px solid var(--line);color:var(--dim);font-size:14px}
+  @media(max-width:640px){.cards{grid-template-columns:1fr}h1{font-size:27px}.lede{font-size:17px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1><code>skill-install-gate</code><br>Vet a skill before you install it.</h1>
+  <p class="lede">Agent skills are instructions your agent obeys, plus code it may run. This is a gate in
+  front of the skills folder: NVIDIA <a href="https://github.com/NVIDIA/SkillSpector">SkillSpector</a>
+  scans it, a readable verdict says what to do, a footprint says what it reads and sends, and update
+  checks say when it changed.</p>
+  <div class="badges">
+    <span>MIT</span>
+    <span>scanner: NVIDIA SkillSpector (Apache-2.0)</span>
+    <span>stdlib-only renderer</span>
+    <span>linux · macOS · windows</span>
+  </div>
+</header>
+
+<h2><span class="n">01</span>Why a gate and not just a score</h2>
+<p>SkillSpector reports that roughly a quarter of skills carry vulnerabilities and a sliver show likely
+malicious intent — enough that installing blind is a bad default. But its own output is a wall of
+findings, and one CRITICAL taint flow pins the score at <code>100 / DO_NOT_INSTALL</code> even when that
+flow is the skill calling its own API with its own key. A number nobody reads is not a gate.</p>
+<p>This project adds the two things the scanner deliberately does not do: a verdict a person can act on,
+and a rule that fires <em>before</em> the install rather than after.</p>
+
+<h2><span class="n">02</span>Install</h2>
+<pre><span class="c"># the gate (this repo)</span>
+git clone https://github.com/tauseefau/skill-install-gate ~/.hermes/skills/software-development/skill-install-gate
+python3 ~/.hermes/skills/software-development/skill-install-gate/scripts/skillgate.py --self-check
+
+<span class="c"># the scanner it wraps — Python 3.12/3.13, its yara-python has no 3.14 wheels</span>
+uv tool install --python 3.13 git+https://github.com/NVIDIA/skillspector.git
+skillspector --version   <span class="c"># v2.13.9 or newer</span></pre>
+
+<h2><span class="n">03</span>Use</h2>
+<pre><span class="c"># 1. scan to a report (static tier, no API cost)</span>
+skillspector scan &lt;path-or-url&gt; --no-llm --format json --output ~/.hermes/cache/scratch/ss-&lt;name&gt;.json
+
+<span class="c"># 2. one line per skill</span>
+python3 scripts/skillgate.py ~/.hermes/cache/scratch/ss-*.json
+
+<span class="c"># 3. what it reads and sends</span>
+python3 scripts/skillgate.py flows &lt;skill-dir&gt;
+
+<span class="c"># 4. update checks for skills installed from git</span>
+python3 scripts/skillgate.py pin &lt;skill-dir&gt; --source &lt;git-url&gt;
+python3 scripts/skillgate.py updates ~/.hermes/skills</pre>
+
+<h2><span class="n">04</span>The verdict, in plain words</h2>
+<pre>  skill                        verdict score    why
+  local-fuel-prices            <span class="g">SAFE   </span>   0/100  nothing found
+  supermarket-price-lookup     <span class="y">CAUTION</span>   0/100  couldn't read every file
+  web-fetch-ladder             <span class="g">SAFE   </span>  17/100  3 minor flags
+  blocked-page-recovery        <span class="r">REVIEW </span>  65/100  2 flags, worst critical
+  memory-failover-router       <span class="r">REVIEW </span>  89/100  17 flags, worst high
+
+  <span class="y">CAUTION</span>: nothing serious was found, but the scanner is unsure or only partly read it - ask first
+  <span class="r">REVIEW</span>: the scanner flagged something serious - a person must read that line before installing</pre>
+
+<table>
+  <tr><th>Verdict</th><th>From SkillSpector</th><th>What it means</th></tr>
+  <tr><td class="v ok">SAFE</td><td>SAFE, complete coverage</td><td>Found nothing dangerous. Install it.</td></tr>
+  <tr><td class="v warn">CAUTION</td><td>CAUTION, or SAFE with partial coverage</td><td>Nothing serious, but part couldn't be read (usually one long command). That piece is just unchecked.</td></tr>
+  <tr><td class="v bad">REVIEW</td><td>DO_NOT_INSTALL</td><td>Something looked dangerous, so a person reads that line. Most of the time innocent: the skill uses its own API key, and the scanner can't tell <em>uses a key</em> from <em>steals a key</em>.</td></tr>
+</table>
+<p><code>DO_NOT_INSTALL</code> becomes <code>REVIEW</code> on purpose: it is one finding, not a verdict, and
+on every real run so far that finding was a false positive.</p>
+
+<h3>Every flag comes with a fix</h3>
+<pre>  blocked-page-recovery        <span class="r">REVIEW</span>   65/100  2 flags, worst critical
+        <span class="r">CRITICAL</span> TT3  scripts/recover_page.py:66  Tainted flow: 'req' from os.environ.get ...
+                 <span class="b">-&gt;</span> check the destination on that line: a key sent to the skill's own API is fine, otherwise not
+        <span class="y">MEDIUM  </span> LP3  SKILL.md:1  Skill declares no tool scope ('permissions' or 'allowed-tools')
+                 <span class="b">-&gt;</span> add a permissions:/allowed-tools: block to the frontmatter naming the tools it uses
+        <span class="b">advice:</span> read the flagged line(s) first, then install or refuse</pre>
+<p>What was flagged (<code>file:line</code>), so what (the <code>-&gt;</code> fix, printed once per kind of
+flag), and now what (<code>advice:</code>). Unknown ids fall back to "read that line before trusting it" —
+no invented advice.</p>
+
+<h2><span class="n">05</span>What comes in and what goes out</h2>
+<p>A verdict does not tell you what a skill does with your secrets. <code>flows</code> reads the skill's own
+files — no network, no execution, 1&nbsp;MB per file — and answers four questions.</p>
+<pre>  blocked-page-recovery - what goes in and out
+
+    keys / passwords  <span class="y">JINA_API_KEY</span>
+    reads files       none outside its own folder
+    sends data to     archive.org, r.jina.ai, web.archive.org
+    works with        Jina Reader, Wayback Machine
+    runs              curl, python3
+    writes            ~/.hermes/cache/scratch/page.html
+    keys inside the files <span class="g">none</span>
+
+    plain: it needs JINA_API_KEY; talks to archive.org, r.jina.ai, web.archive.org; saves 1 kind(s) of file locally.
+    limit: read from the files themselves - a program can build a hostname at runtime,
+           so pair this with the SkillSpector verdict, not instead of it.</pre>
+
+<div class="cards">
+  <div class="card"><b>keys / passwords</b><p>Every <code>os.environ</code>, <code>process.env</code> or <code>${VAR}</code> name, split into keys and plain settings by name. Or "needs none".</p></div>
+  <div class="card"><b>sends data to</b><p>Outbound hosts, mapped to apps a person recognises — GitHub, OpenAI, Notion — with <code>localhost</code> called out as this machine.</p></div>
+  <div class="card"><b>keys inside the files</b><p>A planted <code>sk-</code>, <code>nvapi-</code>, <code>ghp_</code>, <code>AKIA</code> or <code>BEGIN PRIVATE KEY</code> is reported with <code>file:line</code>. That one is a hard stop.</p></div>
+  <div class="card"><b>writes / runs</b><p>Literal output paths, and the CLIs it shells out to — <code>curl</code>, <code>docker</code>, <code>ssh</code>, <code>systemctl</code>.</p></div>
+</div>
+
+<div class="note"><strong>Stated limit:</strong> the footprint is read from the text of the files, so it
+catches what a skill <em>says</em> it talks to. A program can build a hostname at runtime — that is what the
+scanner's taint findings are for. Run both: verdict, footprint, then your own read of the flagged lines.</div>
+
+<h2><span class="n">06</span>Update checks</h2>
+<p>SkillSpector answers "is this safe to install"; it does not answer "has this changed since". Pin the
+skills that came from a git URL and compare the recorded commit with upstream HEAD — one
+<code>git ls-remote</code> per pinned skill, nothing else.</p>
+<pre>  skill                        status       installed  upstream
+  memory-failover-router       <span class="g">UP TO DATE</span>  beb6b9c    beb6b9c
+  my-skill                     <span class="y">UPDATE</span>      0000000    beb6b9c
+
+  2 pinned, 1 with updates: my-skill</pre>
+<p><code>UPDATE</code> means an upstream change exists: re-scan the new version and show the same table before
+pulling it. <code>UNREACHABLE</code> means network or private repo. Scheduling is opt-in, default off —
+weekly cron, or a staleness-guarded line at session start (<code>--max-age 7</code>).</p>
+<p>Pins refuse anything but <code>https://</code>, <code>http://</code>, <code>ssh://</code> and
+<code>git@</code>: git's <code>ext::</code> transport executes a command, and a pin file is a URL that
+reaches <code>git ls-remote</code>.</p>
+
+<h2><span class="n">07</span>The rule</h2>
+<ul>
+  <li>No third-party skill is installed before it is scanned and the requester has seen the verdict.</li>
+  <li>Every CRITICAL/HIGH finding is read at its <code>file:line</code> by the agent, not relayed from the score.</li>
+  <li>The table line, the footprint and the advice go to the requester <em>before</em> installing — never after.</li>
+  <li>A pre-existing "just install it" covers only a <code>SAFE</code> verdict.</li>
+  <li>On <code>REVIEW</code> with a real flag — hidden instruction, foreign host, wholesale <code>os.environ</code> POST, remote code exec — it does not install, and quotes the line.</li>
+</ul>
+<p>The agent-facing half is <code>SKILL.md</code>; the same rule sits in <code>~/.hermes/SOUL.md</code> so it
+fires even when the skill index isn't consulted.</p>
+
+<h2><span class="n">08</span>Honest notes</h2>
+<ul>
+  <li>Static tier by default (<code>--no-llm</code>): prose-vs-code mismatch is missed unless you set
+    <code>SKILLSPECTOR_PROVIDER</code> (e.g. <code>claude_cli</code>, which reuses a local Claude login).</li>
+  <li>The footprint is regex-based: a concatenated host or a path held in a variable will dodge it.</li>
+  <li>A plugin's MCP servers, hooks, commands and subagents are not covered by scanning its <code>skills/</code> tree.</li>
+  <li>Commit comparison catches any upstream change but can't tell a security fix from a typo — every
+    <code>UPDATE</code> still needs the scan.</li>
+  <li>The renderer trusts SkillSpector's <code>analysis_completeness</code>: partial coverage floors the
+    verdict at <code>CAUTION</code>, never a silent <code>SAFE</code>.</li>
+</ul>
+
+<h2><span class="n">09</span>Built on</h2>
+<p>The scanning is entirely <a href="https://github.com/NVIDIA/SkillSpector"><strong>NVIDIA SkillSpector</strong></a>
+(Apache-2.0) — 68 vulnerability patterns across 17 categories: prompt injection, data exfiltration,
+privilege escalation, supply chain, excessive agency, output handling, system-prompt leakage, memory
+poisoning, tool misuse, rogue-agent behaviour, trigger abuse, dangerous code patterns, taint tracking,
+YARA signatures, MCP least privilege and MCP tool poisoning, plus live OSV.dev lookups. Its docs:
+<a href="https://docs.nvidia.com/skills/scanning-agent-skills">Scan Agent Skills and Plugins Before Installation</a>.</p>
+<p>This repo is the gate around it: the verdict mapping, the plain-English layer, the footprint, the
+update pins and the rule. MIT licensed, not affiliated with NVIDIA.</p>
+
+<footer>
+  <a href="https://github.com/tauseefau/skill-install-gate">github.com/tauseefau/skill-install-gate</a>
+  &nbsp;·&nbsp; <a href="https://github.com/tauseefau/skill-install-gate/blob/main/SKILL.md">SKILL.md</a>
+  &nbsp;·&nbsp; <a href="https://github.com/tauseefau/skill-install-gate/blob/main/README.md">README</a>
+  &nbsp;·&nbsp; MIT © 2026 Tauseef
+</footer>
+
+</div>
+</body>
+</html>
