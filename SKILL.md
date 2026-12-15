@@ -117,8 +117,16 @@ One aligned line per skill, then the flags for anything that isn't `SAFE`:
 ```
   blocked-page-recovery        REVIEW   65/100  2 flags, worst critical
         CRITICAL TT3  scripts/recover_page.py:66  Tainted flow: 'req' from os.environ.get ...
+                 -> check the destination on that line: a key sent to the skill's own API is fine, otherwise not
         MEDIUM   LP3  SKILL.md:1  Skill declares no tool scope ('permissions' or 'allowed-tools')
+                 -> add a permissions:/allowed-tools: block to the frontmatter naming the tools it uses
+        advice: read the flagged line(s) first, then install or refuse
 ```
+
+`--detail` always answers three things: **what** was flagged (`file:line`), **so what** (the `->` fix,
+printed once per kind of flag, not once per line), and **now what** (`advice:`). Relay those, don't
+invent a different recommendation, and add only the part no tool can know — what that specific skill
+is for on this machine.
 
 `DO_NOT_INSTALL` is deliberately rendered as `REVIEW`, not a refusal: one CRITICAL taint flow pins the
 score at 100, and on every real run so far that flow was the skill's own API key.
@@ -133,6 +141,8 @@ Never hand over the table alone. Three sentences, no jargon:
 - **REVIEW** — something in it looked dangerous, so a person has to read that one line. Most of the
   time it is innocent: the skill uses its own API key, and the scanner cannot tell *uses a key* from
   *steals a key*. You read it, then say install or refuse, and why.
+- Every flag in `--detail` comes with a `->` line saying what to do about it, and the skill ends with
+  `advice:` — the decision. Always pass both on; a verdict without a next step is noise.
 - "flag" = one line the scanner disliked. "worst critical" = at least one of them is the serious kind.
 
 ## Update Checks (installed skills, opt-in)

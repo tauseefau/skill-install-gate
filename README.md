@@ -73,8 +73,16 @@ Real output over six installed skills:
 
 ```
         CRITICAL TT3  scripts/recover_page.py:66  Tainted flow: 'req' from os.environ.get ...
+                 -> check the destination on that line: a key sent to the skill's own API is fine, otherwise not
         MEDIUM   LP3  SKILL.md:1  Skill declares no tool scope ('permissions' or 'allowed-tools')
+                 -> add a permissions:/allowed-tools: block to the frontmatter naming the tools it uses
+        advice: read the flagged line(s) first, then install or refuse
 ```
+
+`--detail` answers three questions: **what** was flagged (file:line), **so what** (the `->` fix, once per
+kind of flag), and **now what** (`advice:`). The advice map covers the common SkillSpector ids — taint
+flows, `.env` handling, missing tool scope, hidden unicode, remote script fetching, untagged images —
+and falls back to "read that line before trusting it" for anything new.
 
 In plain terms:
 

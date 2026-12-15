@@ -34,6 +34,33 @@ def safe_url(url):
     return isinstance(url, str) and url.startswith(URL_SCHEMES) and "::" not in url
 
 
+# What to actually do about a flag, in plain words. Keyed by SkillSpector's issue id.
+ADVICE = {
+    "TT2": "check the destination on that line: a key sent to the skill's own API is fine, anywhere else is not",
+    "TT3": "check the destination on that line: a key sent to the skill's own API is fine, anywhere else is not",
+    "PE3": "usually documented .env or key handling - check it does not read keys it has no use for",
+    "PE2": "needs root/sudo - check whether the job really requires it",
+    "LP3": "add a permissions:/allowed-tools: block to the frontmatter naming the tools it uses",
+    "P2": "invisible characters can hide instructions - delete them and re-scan",
+    "YR4": "frontmatter matched an offensive-tool signature - read that text and decide",
+    "SC2": "code is fetched and piped to an interpreter - check the host, or do not install",
+    "RA2": "writes something that outlives the session - check that path",
+    "AST8": "exec/compile of file contents - fine only in tests over your own files",
+    "E1": "sends data to an external host - confirm it is the service it claims to be",
+    "RP1": "image without a tag or digest - pin an exact version before using",
+    "AE1": "part of it was not analysed - scan that file or directory on its own",
+}
+VERDICT_ADVICE = {
+    "SAFE": "install it",
+    "CAUTION": "install, but know the unchecked part is unchecked",
+    "REVIEW": "read the flagged line(s) first, then install or refuse",
+}
+
+
+def remedy(issue_id):
+    return ADVICE.get(issue_id, "read that line before trusting it")
+
+
 # ---------------------------------------------------------------- reports
 
 def verdict(rep):
@@ -70,13 +97,17 @@ def row(rep):
 
 
 def card(rep):
-    out = [row(rep)]
+    out, seen = [row(rep)], set()
     for i in rep["issues"]:
         loc = i["location"]
         pattern = i["pattern"]
         if len(pattern) > 84:
             pattern = pattern[:81].rsplit(" ", 1)[0] + "..."
         out.append(f"        {i['severity']:<8} {i['id']:<4} {loc['file']}:{loc['start_line']}  {pattern}")
+        if i["id"] not in seen:          # say the fix once per kind, not once per line
+            seen.add(i["id"])
+            out.append(f"                 -> {remedy(i['id'])}")
+    out.append(f"        advice: {VERDICT_ADVICE[verdict(rep)]}")
     return "\n".join(out)
 
 
@@ -206,6 +237,9 @@ def self_check():
     assert safe_url("git@github.com:x/y.git")
     assert not safe_url("ext::sh -c whoami")          # git transports that run commands
     assert not safe_url("ext::") and not safe_url(None)
+    assert "own API" in remedy("TT3")                 # known id gets real advice
+    assert remedy("ZZ9").startswith("read that line")  # unknown id still says something
+    assert VERDICT_ADVICE["REVIEW"].startswith("read the flagged")
     print("self-check ok")
 
 
